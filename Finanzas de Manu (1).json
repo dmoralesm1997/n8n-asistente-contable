@@ -1,0 +1,911 @@
+{
+  "name": "Finanzas de Manu",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## Configuración pendiente antes de activar\n1. Conecta tus credenciales de Telegram (token de BotFather) en los 5 nodos de Telegram.\n2. Conecta tus credenciales de Google Sheets y pega el ID de tu archivo 'Finanzas de Manu' en los 3 nodos de Google Sheets.\n3. Crea una credencial Header Auth llamada 'OpenAI - Finanzas de Manu' con Name=Authorization y Value=Bearer TU_API_KEY_DE_OPENAI (con la palabra Bearer y un espacio), y selecciónala en 'OpenAI - Extraer datos' y 'OpenAI - Transcribir audio'.\n4. OJO: el nombre de la propiedad binaria de los archivos descargados de Telegram puede variar según el idioma de tu instalación de n8n (en este caso es 'datos', no 'data'). Si algo falla con binarios, revisa el nombre real en la pestaña 'Binario' del nodo de descarga antes de asumir que es 'data'.\n5. Activa 'Retry On Fail' en 'OpenAI - Extraer datos' y 'OpenAI - Transcribir audio' (pestaña Ajustes) para que un 503 temporal de OpenAI no tumbe el flujo.",
+        "height": 380,
+        "width": 440
+      },
+      "id": "ae0b9518-0479-474e-9a06-f3d9eadcce10",
+      "name": "Notas de configuración",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## Qué se corrigió en esta versión\n- Categorías se leen en paralelo y se combinan con Merge (modo Position) — ya no se pierde el mensaje original ni se multiplica la ejecución.\n- 'Preparar - voz' y 'Preparar - foto' son nodos Code (no Set): convierten el binario a base64 con getBinaryDataBuffer, evitando que el Merge lo descarte.\n- El audio se transcribe primero con Whisper y se trata como texto normal de ahí en adelante (más simple y barato que mandar audio directo).\n- El armado del prompt vive en un nodo Code separado ('Código en JavaScript'), no como una función gigante pegada en el campo JSON del HTTP Request (eso causaba 'JSON inválido').\n- Cambiado de Gemini a OpenAI (gpt-4o-mini + whisper-1) por la API key disponible.\n- Parseo de la respuesta con try/catch: si la IA no devuelve JSON válido, no rompe el flujo.\n- Confirmación dinámica (Ingreso/Gasto), y se guardan Hora/Mes/Estado para el Dashboard de Sheets.",
+        "height": 360,
+        "width": 400
+      },
+      "id": "a2c9dbdc-1d3a-485d-b148-b0660570fc30",
+      "name": "Qué cambió",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        0,
+        400
+      ]
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 1
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.message.voice ? 'voz' : ($json.message.photo ? 'foto' : 'texto') }}",
+                    "rightValue": "texto",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Texto"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 1
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.message.voice ? 'voz' : ($json.message.photo ? 'foto' : 'texto') }}",
+                    "rightValue": "voz",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Voz"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 1
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.message.voice ? 'voz' : ($json.message.photo ? 'foto' : 'texto') }}",
+                    "rightValue": "foto",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Foto"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "f7b8b86d-6d1a-42a6-8acf-c12eefdc4bfb",
+      "name": "Detectar tipo de mensaje",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3,
+      "position": [
+        720,
+        464
+      ]
+    },
+    {
+      "parameters": {
+        "fields": {
+          "values": [
+            {
+              "name": "tipo_entrada",
+              "stringValue": "texto"
+            },
+            {
+              "name": "texto_original",
+              "stringValue": "={{ $json.message.text }}"
+            },
+            {
+              "name": "caption_original"
+            },
+            {
+              "name": "archivo_base64"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "903e59b3-d0e8-4a63-9282-76d4b999205b",
+      "name": "Preparar - texto",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3,
+      "position": [
+        960,
+        192
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "file",
+        "fileId": "={{ $json.message.voice.file_id }}",
+        "additionalFields": {}
+      },
+      "id": "508870b8-2a7f-42fd-a670-ace45baa163b",
+      "name": "Telegram - Descargar audio",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        960,
+        432
+      ],
+      "webhookId": "9a1f1473-6a2a-485d-aa8b-44140e1ed483",
+      "credentials": {
+        "telegramApi": {
+          "id": "sEugm61E6qSZCnk1",
+          "name": "Telegram account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.openai.com/v1/audio/transcriptions",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "contentType": "multipart-form-data",
+        "bodyParameters": {
+          "parameters": [
+            {
+              "parameterType": "formBinaryData",
+              "name": "file",
+              "inputDataFieldName": "={{ Object.keys($binary)[0] }}"
+            },
+            {
+              "name": "model",
+              "value": "whisper-1"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "281ee9ed-1b23-4d5e-b2db-24c62a316c33",
+      "name": "OpenAI - Transcribir audio",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1200,
+        432
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "ZLh9OKZr0eBlTSDy",
+          "name": "Header Auth account 2"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const transcripcion = ($input.item.json.text || '').trim();\nconst caption = ($('Detectar tipo de mensaje').item.json.message.caption) || '';\n\nreturn {\n  json: {\n    tipo_entrada: 'texto',\n    texto_original: transcripcion || caption || '',\n    caption_original: '',\n    archivo_base64: ''\n  }\n};"
+      },
+      "id": "c9dc34b9-d9d3-4388-9292-89cfb30ae130",
+      "name": "Preparar - voz",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1440,
+        432
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const caption = ($('Detectar tipo de mensaje').item.json.message.caption) || '';\nconst filePath = $json.result.file_path;\nconst token = '8994768358:AAFy_DC-nQ6vQpLs2PFWTemkD4nW3lTSSVw';\n\nconst url_foto = `https://api.telegram.org/file/bot${token}/${filePath}`;\n\nreturn {\n  json: {\n    tipo_entrada: 'foto',\n    texto_original: '',\n    caption_original: caption,\n    url_foto: url_foto\n  }\n};"
+      },
+      "id": "22a0d1ee-39f0-4cbe-abca-750567237e76",
+      "name": "Preparar - foto",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1232,
+        704
+      ]
+    },
+    {
+      "parameters": {
+        "documentId": {
+          "__rl": true,
+          "value": "1R_8vCgiOX8_s_m2XkuIaIRgsZTskbl2m4pcbPQL-MQM",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "https://docs.google.com/spreadsheets/d/1R_8vCgiOX8_s_m2XkuIaIRgsZTskbl2m4pcbPQL-MQM/edit?gid=1343700814#gid=1343700814",
+          "mode": "url"
+        },
+        "options": {}
+      },
+      "id": "a66fc51c-3285-4027-985f-1a1a5eea0fb3",
+      "name": "Google Sheets - Leer categorías",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        1680,
+        704
+      ],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "3qXUI71K1P09Nn5b",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "fieldsToAggregate": {
+          "fieldToAggregate": [
+            {
+              "fieldToAggregate": "Categoría",
+              "renameField": true,
+              "outputFieldName": "categorias"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "e2d2620d-6081-4fd5-90a5-397881758cc2",
+      "name": "Agrupar categorías en 1 item",
+      "type": "n8n-nodes-base.aggregate",
+      "typeVersion": 1,
+      "position": [
+        1920,
+        704
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "combine",
+        "combineBy": "combineByPosition",
+        "options": {}
+      },
+      "id": "735d7c61-eb7c-4f8c-9792-49db0c7d4087",
+      "name": "Combinar mensaje + categorías",
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3,
+      "position": [
+        2160,
+        432
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const tipoEntrada = $json.tipo_entrada || 'texto';\nconst cats = ($json.categorias || []).filter(c => c);\nconst listaCategorias = cats.length ? cats.join(', ') : 'Sin clasificar';\n\nconst base = \"Eres un asistente contable. Estas son las categorías válidas (elige EXACTAMENTE una, o usa 'Sin clasificar' si ninguna encaja y sugiere una nueva en categoria_sugerida): \" + listaCategorias + \". Responde SOLO un JSON sin markdown con las claves: monto (numero), concepto (texto corto, maximo 6 palabras), categoria (una de la lista), tipo ('Gasto' u 'Ingreso'), categoria_sugerida (vacio salvo que no haya encajado ninguna).\";\n\nconst contenido = [];\n\nif (tipoEntrada === 'texto') {\n  const texto = $json.texto_original || '';\n  contenido.push({\n    type: 'text',\n    text: base + ' Mensaje: ' + texto\n  });\n} else {\n  if (!$json.url_foto) {\n    throw new Error('No llegó url_foto desde \"Preparar - foto\".');\n  }\n\n  const extra = $json.caption_original\n    ? (' El usuario agregó este texto: ' + $json.caption_original + '.')\n    : '';\n\n  contenido.push({\n    type: 'text',\n    text: base + ' El adjunto es una foto de un recibo o factura.' + extra + ' Analiza el archivo adjunto para extraer los datos.'\n  });\n\n  contenido.push({\n    type: 'image_url',\n    image_url: {\n      url: $json.url_foto\n    }\n  });\n}\n\nreturn {\n  json: {\n    openai_request: {\n      model: 'gpt-4o-mini',\n      messages: [\n        {\n          role: 'user',\n          content: contenido\n        }\n      ]\n    }\n  }\n};"
+      },
+      "id": "29303841-5bca-4b2f-ae52-483629babb93",
+      "name": "Código en JavaScript",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2400,
+        432
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.openai.com/v1/chat/completions",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ $json.openai_request }}",
+        "options": {}
+      },
+      "id": "a84b9560-b91f-4a78-b823-d321dd8022dd",
+      "name": "OpenAI - Extraer datos",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2640,
+        432
+      ],
+      "retryOnFail": false,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "ZLh9OKZr0eBlTSDy",
+          "name": "Header Auth account 2"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const raw = ($input.item.json.choices && $input.item.json.choices[0] && $input.item.json.choices[0].message && $input.item.json.choices[0].message.content) || '';\nconst cleaned = raw.replace(/```json|```/g, '').trim();\nlet parsed;\ntry {\n  parsed = JSON.parse(cleaned);\n} catch (e) {\n  parsed = { monto: 0, concepto: '', categoria: '', tipo: 'Gasto', categoria_sugerida: '' };\n}\nreturn {\n  json: {\n    monto: Number(parsed.monto) || 0,\n    concepto: parsed.concepto || '',\n    categoria: parsed.categoria || 'Sin clasificar',\n    tipo: parsed.tipo === 'Ingreso' ? 'Ingreso' : 'Gasto',\n    categoria_sugerida: parsed.categoria_sugerida || ''\n  }\n};"
+      },
+      "id": "853ff11c-e8e8-4f47-b0fd-8c9bed28841b",
+      "name": "Parsear respuesta IA",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2880,
+        432
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 1
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.monto }}",
+              "rightValue": 0,
+              "operator": {
+                "type": "number",
+                "operation": "gt"
+              }
+            },
+            {
+              "leftValue": "={{ $json.concepto }}",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "notEquals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "af00c432-9503-4cd3-ba52-f84fbe0a9d9f",
+      "name": "Validación",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        3120,
+        432
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "1R_8vCgiOX8_s_m2XkuIaIRgsZTskbl2m4pcbPQL-MQM",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "https://docs.google.com/spreadsheets/d/1R_8vCgiOX8_s_m2XkuIaIRgsZTskbl2m4pcbPQL-MQM/edit?gid=1343700814#gid=1343700814",
+          "mode": "url"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "Fecha": "={{ $now.format('yyyy-MM-dd') }}",
+            "Hora": "={{ $now.format('HH:mm') }}",
+            "Concepto": "={{ $json.concepto }}",
+            "Categoría": "={{ $json.categoria }}",
+            "Tipo": "={{ $json.tipo }}",
+            "Monto": "={{ $json.monto }}",
+            "Mes": "={{ $now.format('yyyy-MM') }}",
+            "Origen": "={{ $('Telegram Trigger').item.json.message.voice ? 'Telegram - voz' : ($('Telegram Trigger').item.json.message.photo ? 'Telegram - foto' : 'Telegram - texto') }}",
+            "Categoría sugerida (revisar)": "={{ $json.categoria_sugerida }}",
+            "Estado": "Pendiente revisión"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "Fecha",
+              "displayName": "Fecha",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Hora",
+              "displayName": "Hora",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Concepto",
+              "displayName": "Concepto",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Categoría",
+              "displayName": "Categoría",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Tipo",
+              "displayName": "Tipo",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Monto",
+              "displayName": "Monto",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Mes",
+              "displayName": "Mes",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Origen",
+              "displayName": "Origen",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Categoría sugerida (revisar)",
+              "displayName": "Categoría sugerida (revisar)",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Estado",
+              "displayName": "Estado",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "monto",
+              "displayName": "monto",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "concepto",
+              "displayName": "concepto",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "categoria",
+              "displayName": "categoria",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "tipo",
+              "displayName": "tipo",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "categoria_sugerida",
+              "displayName": "categoria_sugerida",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "id": "d0f9d705-8129-43a5-b594-670ba0d16804",
+      "name": "Google Sheets - Guardar movimiento",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        3360,
+        304
+      ],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "STUMOvDHcj9fi8gm",
+          "name": "Google Sheets OAuth2 API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $('Telegram Trigger').item.json.message.chat.id }}",
+        "text": "={{ ($('Parsear respuesta IA').item.json.tipo === 'Ingreso' ? '✅ Ingreso registrado' : '✅ Gasto registrado') }}\nConcepto: {{ $('Parsear respuesta IA').item.json.concepto }}\nCategoría: {{ $('Parsear respuesta IA').item.json.categoria }}\nTipo: {{ $('Parsear respuesta IA').item.json.tipo }}\nMonto: {{ $('Parsear respuesta IA').item.json.monto }}",
+        "additionalFields": {}
+      },
+      "id": "5bca2ff7-7e7f-4937-a570-a91f035d0363",
+      "name": "Telegram - Confirmar",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        3600,
+        304
+      ],
+      "webhookId": "8b18f202-6003-4998-bb9d-c80c236ad7d6",
+      "credentials": {
+        "telegramApi": {
+          "id": "sEugm61E6qSZCnk1",
+          "name": "Telegram account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $('Telegram Trigger').item.json.message.chat.id }}",
+        "text": "⚠️ No pude identificar el monto o el concepto. ¿Puedes repetirlo con más claridad? Ej: 'Gasté 50000 en gasolina'",
+        "additionalFields": {}
+      },
+      "id": "14690cd9-d6a7-4fbf-86c5-e2870bb1e663",
+      "name": "Telegram - Pedir aclaración",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        3360,
+        592
+      ],
+      "webhookId": "7cdb4870-2f9e-413d-8d56-d255de8b9777",
+      "credentials": {
+        "telegramApi": {
+          "id": "sEugm61E6qSZCnk1",
+          "name": "Telegram account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "resource": "file",
+        "fileId": "={{ $json.message.photo[$json.message.photo.length - 1].file_id }}",
+        "download": false
+      },
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        960,
+        704
+      ],
+      "id": "137475ee-6758-4020-a5db-2f37c60ffb43",
+      "name": "Get a file",
+      "webhookId": "eb44b3ef-77cd-41c8-9cb1-379dd4549af6",
+      "credentials": {
+        "telegramApi": {
+          "id": "sEugm61E6qSZCnk1",
+          "name": "Telegram account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "updates": [
+          "message"
+        ],
+        "additionalFields": {}
+      },
+      "type": "n8n-nodes-base.telegramTrigger",
+      "typeVersion": 1.3,
+      "position": [
+        544,
+        480
+      ],
+      "id": "ea912380-e51e-41e4-9bd9-71967b39cceb",
+      "name": "Telegram Trigger",
+      "webhookId": "40f6fdcc-68a7-4e48-9cf4-8dad947b1c50",
+      "credentials": {
+        "telegramApi": {
+          "id": "sEugm61E6qSZCnk1",
+          "name": "Telegram account"
+        }
+      }
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Detectar tipo de mensaje": {
+      "main": [
+        [
+          {
+            "node": "Preparar - texto",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Telegram - Descargar audio",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Get a file",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Preparar - texto": {
+      "main": [
+        [
+          {
+            "node": "Combinar mensaje + categorías",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Google Sheets - Leer categorías",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Telegram - Descargar audio": {
+      "main": [
+        [
+          {
+            "node": "OpenAI - Transcribir audio",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OpenAI - Transcribir audio": {
+      "main": [
+        [
+          {
+            "node": "Preparar - voz",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Preparar - voz": {
+      "main": [
+        [
+          {
+            "node": "Combinar mensaje + categorías",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Google Sheets - Leer categorías",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Preparar - foto": {
+      "main": [
+        [
+          {
+            "node": "Combinar mensaje + categorías",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Google Sheets - Leer categorías",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Google Sheets - Leer categorías": {
+      "main": [
+        [
+          {
+            "node": "Agrupar categorías en 1 item",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Agrupar categorías en 1 item": {
+      "main": [
+        [
+          {
+            "node": "Combinar mensaje + categorías",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "Combinar mensaje + categorías": {
+      "main": [
+        [
+          {
+            "node": "Código en JavaScript",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Código en JavaScript": {
+      "main": [
+        [
+          {
+            "node": "OpenAI - Extraer datos",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OpenAI - Extraer datos": {
+      "main": [
+        [
+          {
+            "node": "Parsear respuesta IA",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parsear respuesta IA": {
+      "main": [
+        [
+          {
+            "node": "Validación",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validación": {
+      "main": [
+        [
+          {
+            "node": "Google Sheets - Guardar movimiento",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Telegram - Pedir aclaración",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Google Sheets - Guardar movimiento": {
+      "main": [
+        [
+          {
+            "node": "Telegram - Confirmar",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get a file": {
+      "main": [
+        [
+          {
+            "node": "Preparar - foto",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Telegram Trigger": {
+      "main": [
+        [
+          {
+            "node": "Detectar tipo de mensaje",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": false
+  },
+  "versionId": "52ddc907-a36f-46a6-b37d-18550bf7954f",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "457a68b48aabc717ec1f4026894c227a582791ecfa42f510d6ad35847f3e7c45"
+  },
+  "nodeGroups": [],
+  "id": "EcQP6MAs0KCAP1mc",
+  "tags": []
+}
